@@ -15,40 +15,29 @@ export type Unsubscribe = Types.Unsubscribe
 export type Atom<T> = Types.Atom<T>
 export type Store<K, V> = Types.Store<K, V>
 export type Computed<T> = Types.Computed<T>
+export type ComputedHandle<T> = Computed.ComputedHandle<T>
 export type Snapshot<K, V> = Types.Snapshot<K, V>
 
-type ComputedHandle<T> = { get: () -> T; _signal: any }
-
-local function isComputedHandle(x: any): boolean
-	return type(x) == "table" and type(x.get) == "function" and x._signal ~= nil
-end
+local isComputedHandle = Computed.isHandle
 
 local function isStore(x: any): boolean
 	return type(x) == "table" and x._data ~= nil and x._signal ~= nil
 end
 
 local function unifiedGet(storeOrAtomOrComputed: any, key: any): any
-	if key ~= nil then
-		local s = storeOrAtomOrComputed
-		local scope = Tracker.getScope()
-		if scope and isStore(s) then
-			Computed.recordDep(scope, s)
-		end
-		return Store.get(s, key)
-	end
 	local x = storeOrAtomOrComputed
+	local scope = Tracker.getScope()
+	if key ~= nil then
+		if scope and isStore(x) then
+			Computed.recordDep(scope, x)
+		end
+		return Store.get(x, key)
+	end
 	if isStore(x) then
 		error("Sapphire.get(store, key) requires a key", 2)
 	end
-	local scope = Tracker.getScope()
-	if scope then
-		if isComputedHandle(x) then
-			Computed.recordDep(scope, x)
-			return x:get()
-		end
-		if type(x) == "table" and x._signal and not isStore(x) then
-			Computed.recordDep(scope, x)
-		end
+	if scope and type(x) == "table" and x._signal ~= nil then
+		Computed.recordDep(scope, x)
 	end
 	if isComputedHandle(x) then
 		return x:get()
@@ -91,9 +80,17 @@ local Sapphire = {
 	end,
 	subscribe = function(x: any, fn: any, key: any): Unsubscribe
 		if isStore(x) then
-			return Store.subscribe(x, fn)
+			return Store.subscribe(x, fn, key)
+		end
+		if isComputedHandle(x) then
+			return Computed.subscribe(x, fn)
 		end
 		return Atom.subscribe(x, fn)
+	end,
+	destroy = function(x: any)
+		if isComputedHandle(x) then
+			Computed.destroy(x)
+		end
 	end,
 	peek = unifiedPeek,
 	store = Store.store,
@@ -109,8 +106,5 @@ local Sapphire = {
 	Pool = Pool,
 	Storage = Storage,
 }
-
-Sapphire.Atom = (nil :: any) :: Atom<any>
-Sapphire.Store = (nil :: any) :: Store<any, any>
 
 return Sapphire

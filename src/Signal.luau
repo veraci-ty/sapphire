@@ -1,50 +1,76 @@
 --!strict
 --!optimize 2
 
+local Report = require "./Report"
+
 export type Unsubscribe = () -> ()
 
-type Listener<T> = (T?) -> ()
+type Listener = (...any) -> ()
 
-export type Signal<T> = {
-	subscribe: (self: Signal<T>, fn: Listener<T>) -> Unsubscribe,
-	fire: (self: Signal<T>, payload: T?) -> (),
+type Connection = {
+	fn: Listener,
+	connected: boolean,
 }
 
-@native
-local function create<T>(): Signal<T>
-	local subscribers: { Listener<T> } = {}
+export type Signal = {
+	subscribe: (self: Signal, fn: Listener) -> Unsubscribe,
+	fire: (self: Signal, ...any) -> (),
+	count: (self: Signal) -> number,
+	clear: (self: Signal) -> (),
+}
 
-	local function subscribe(self: Signal<T>, fn: Listener<T>): Unsubscribe
-		table.insert(subscribers, fn)
+local function create(): Signal
+	local connections: { Connection } = {}
+
+	local function subscribe(self: Signal, fn: Listener): Unsubscribe
+		local connection: Connection = { fn = fn, connected = true }
+		table.insert(connections, connection)
 		return function()
-			local idx = table.find(subscribers, fn)
+			if not connection.connected then
+				return
+			end
+			connection.connected = false
+			local idx = table.find(connections, connection)
 			if idx then
-				local n = #subscribers
-				subscribers[idx] = subscribers[n]
-				subscribers[n] = nil
+				table.remove(connections, idx)
 			end
 		end
 	end
 
-	local function fire(self: Signal<T>, payload: T?)
-		local n = #subscribers
+	local function fire(self: Signal, ...: any)
+		local n = #connections
 		if n == 0 then
 			return
 		end
-		local copy = table.create(n)
+		local snapshot = table.move(connections, 1, n, 1, table.create(n))
 		for i = 1, n do
-			copy[i] = subscribers[i]
+			local connection = snapshot[i]
+			if connection.connected then
+				local ok, err = xpcall(connection.fn :: (...any) -> ...any, Report.traceback, ...)
+				if not ok then
+					Report.report(err)
+				end
+			end
 		end
-		for i = 1, n do
-			local fn = copy[i]
-			pcall(fn, payload)
+	end
+
+	local function count(self: Signal): number
+		return #connections
+	end
+
+	local function clear(self: Signal)
+		for _, connection in connections do
+			connection.connected = false
 		end
+		table.clear(connections)
 	end
 
 	return {
 		subscribe = subscribe,
 		fire = fire,
-	} :: any
+		count = count,
+		clear = clear,
+	}
 end
 
 return {

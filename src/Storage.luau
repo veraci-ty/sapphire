@@ -73,10 +73,8 @@ local function storage<K, V>(capacity: number): Storage<K, V>
 			keys[i] = lastK
 			values[i] = values[last]
 			keyToIndex[lastK] = i
-			if dirty[last] then
-				dirty[i] = true
-				dirty[last] = nil
-			end
+			dirty[i] = true
+			dirty[last] = nil
 		else
 			dirty[i] = nil
 		end

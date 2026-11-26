@@ -50,19 +50,19 @@ local function diff<K, V>(a: Snapshot<K, V>, b: Snapshot<K, V>): DiffResult<K>
 	local added: { K } = {}
 	local changed: { K } = {}
 	local removed: { K } = {}
-	local seen: { [K]: boolean } = {}
+	local left = a :: { [any]: any }
+	local right = b :: { [any]: any }
 
-	for k in pairs(a) do
-		seen[k] = true
-		local bv = (b :: any)[k]
+	for k, av in left do
+		local bv = right[k]
 		if bv == nil then
 			table.insert(removed, k)
-		elseif a[k] ~= bv then
+		elseif av ~= bv then
 			table.insert(changed, k)
 		end
 	end
-	for k in pairs(b) do
-		if not seen[k] then
+	for k in right do
+		if left[k] == nil then
 			table.insert(added, k)
 		end
 	end

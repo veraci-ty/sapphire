@@ -10,51 +10,29 @@ type Store<K, V> = Types.Store<K, V>
 type Snapshot<K, V> = SnapshotMod.Snapshot<K, V>
 type Unsubscribe = Types.Unsubscribe
 
-local pending: { [Store<any, any>]: boolean } = {}
-local flushScheduled = false
-
-local function flushPending()
-	flushScheduled = false
-	local todo: { Store<any, any> } = {}
-	for s in pairs(pending) do
-		todo[#todo + 1] = s
-	end
-	table.clear(pending)
-	for _, s in ipairs(todo) do
-		table.clear(s._dirtyKeys)
-		s._signal:fire(nil)
-	end
-end
-
-local function schedulePropagation<K, V>(s: Store<K, V>)
-	if pending[s] then
-		return
-	end
-	pending[s] = true
-	if not flushScheduled then
-		flushScheduled = true
-		Batch.enqueue(flushPending)
-	end
-end
-
-local function propagate<K, V>(s: Store<K, V>)
-	table.clear(s._dirtyKeys)
-	s._signal:fire(nil)
-end
-
 local function store<K, V>(initial: { [K]: V }): Store<K, V>
 	local data: { [K]: V } = {}
-	for k, v in pairs(initial) do
+	for k, v in initial :: { [any]: any } do
 		data[k] = v
 	end
-	local sig = Signal.create()
+	local listeners = Signal.create()
 	local s: Store<K, V> = {
 		_data = data,
 		version = 0,
 		_dirtyKeys = {},
-		_subscribers = {} :: any,
-		_signal = sig,
+		_dirtyOrder = {},
+		_signal = Signal.create(),
+		_listeners = listeners,
+		_notify = function() end,
 	}
+	s._notify = function()
+		local order = table.clone(s._dirtyOrder)
+		table.clear(s._dirtyOrder)
+		table.clear(s._dirtyKeys)
+		for _, k in order do
+			listeners:fire(k, s._data[k])
+		end
+	end
 	return s
 end
 
@@ -69,12 +47,14 @@ local function set<K, V>(s: Store<K, V>, k: K, v: V)
 	end
 	s._data[k] = v
 	s.version += 1
-	s._dirtyKeys[k] = true
-	if Batch.isBatching() then
-		schedulePropagation(s)
-	else
-		propagate(s)
+	if not s._dirtyKeys[k] then
+		s._dirtyKeys[k] = true
+		table.insert(s._dirtyOrder, k)
 	end
+	Batch.begin()
+	s._signal:fire()
+	Batch.enqueue(s, s._notify)
+	Batch.finish()
 end
 
 local function update<K, V>(s: Store<K, V>, k: K, fn: (V?) -> V)
@@ -83,8 +63,8 @@ end
 
 local function keys<K, V>(s: Store<K, V>): { K }
 	local out: { K } = {}
-	for k in pairs(s._data) do
-		out[#out + 1] = k
+	for k in s._data :: { [any]: any } do
+		table.insert(out, k)
 	end
 	return out
 end
@@ -93,8 +73,15 @@ local function snapshot<K, V>(s: Store<K, V>, deep: boolean?): Snapshot<K, V>
 	return SnapshotMod.snapshot(s._data, deep)
 end
 
-local function subscribe<K, V>(s: Store<K, V>, fn: (K?, V?) -> ()): Unsubscribe
-	return s._signal:subscribe(fn)
+local function subscribe<K, V>(s: Store<K, V>, fn: (K?, V?) -> (), key: K?): Unsubscribe
+	if key == nil then
+		return s._listeners:subscribe(fn)
+	end
+	return s._listeners:subscribe(function(k: K?, v: V?)
+		if k == key then
+			fn(k, v)
+		end
+	end)
 end
 
 return {

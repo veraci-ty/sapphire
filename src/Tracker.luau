@@ -16,16 +16,14 @@ local function getScope(): any?
 end
 
 local function untrack<T>(fn: () -> T): T
-	local prev = scopeStack[#scopeStack]
-	table.remove(scopeStack)
+	local saved = scopeStack
+	scopeStack = {}
 	local ok, result = pcall(fn)
-	if prev then
-		table.insert(scopeStack, prev)
-	end
+	scopeStack = saved
 	if not ok then
-		error(tostring(result), 2)
+		error(result, 0)
 	end
-	return result :: T
+	return result
 end
 
 return {
